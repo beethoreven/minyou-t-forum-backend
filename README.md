@@ -101,13 +101,13 @@ Google 登入給的 ID Token 效期只有一小時左右。它的用途是證明
 
 - 誰都不能改自己的角色與狀態。唯一的管理員如果把自己降級或停用，就沒有人能改回來了。
 - 設定 `FIRST_ADMIN_EMAIL` 指定的帳號，只在論壇裡還沒有任何管理員時，登入就成為已審核的管理員。已經有管理員之後，它跟其他帳號一樣：別的管理員停用或降級它，它重新登入也不會自己恢復。這個帳號被盜時，才鎖得住它。代價是：還有其他管理員、但所有管理員都進不來的時候（例如另一位管理員把它降級後就不管了），論壇裡沒有辦法救回來，要直接在資料庫把角色改回去。
-- 版主與管理員一定是已審核的帳號。後端改帳號時會檢查，資料庫也有一條跨欄位的限制（`role = 'member' OR status = 'approved'`），直接改資料庫也做不出「被停用的版主」。這條限制是服務啟動時補上的：先只檢查之後寫入的資料，再另外檢查既有的資料；既有的資料不符合時只寫 log，不讓服務起不來。
+- 版主與管理員一定是已審核的帳號。後端改帳號時會檢查，資料庫也有一條跨欄位的限制（`role = 'member' OR status = 'approved'`），直接改資料庫也做不出「被停用的版主」。既有的資料不符合這條限制時，服務照樣啟動，只寫 log 提醒要人工處理。
 
 ### 後台改帳號為什麼要帶「改之前的樣子」
 
 後台每一列都是載入那一刻的資料。兩個人同時開著後台時，舊的畫面按下儲存，會把別人剛改好的內容蓋回去，例如把剛被停用的人改回已審核。
 
-所以 `PUT /admin/users/<id>` 要帶 `expected`：畫面載入時看到的名稱、戶號、角色、狀態。後端先鎖住那一筆（`SELECT … FOR UPDATE`），跟現在的資料比對，對不上就回 409 `member_changed`，畫面會重新載入清單。鎖住再檢查，也讓「檢查能不能改」與「寫入」之間沒有空檔：版主儲存的同時，管理員剛好把同一個人升成管理員，版主也不能把他改回去。沒帶 `expected` 的是改版前的舊畫面，一樣回 409，請他重新整理。
+所以 `PUT /admin/users/<id>` 要帶 `expected`：畫面載入時看到的名稱、戶號、角色、狀態。後端先鎖住那一筆（`SELECT … FOR UPDATE`），跟現在的資料比對，對不上就回 409 `member_changed`，畫面會重新載入清單。鎖住再檢查，也讓「檢查能不能改」與「寫入」之間沒有空檔：版主儲存的同時，管理員剛好把同一個人升成管理員，版主也不能把他改回去。
 
 ### 管理操作紀錄
 
@@ -139,7 +139,7 @@ Google 登入給的 ID Token 效期只有一小時左右。它的用途是證明
 
 - 超過就回 429，並說明多久之後可以再試。被限制只是暫時不能操作，不會被停用；要停用一個帳號，由版主或管理員在後台做。
 - 請求的頻率記在記憶體，不進資料庫：每個請求都會經過這一關，為了省資源而每次寫一筆資料，反而花更多資源。服務重啟時計數歸零，那只是重新開始算一分鐘。代價是服務只能跑一個行程。
-- 發文的數量直接數資料庫，不另外記帳，所以服務重啟也不會被重設。數之前先拿這個人的鎖（PostgreSQL 的 advisory lock），同一個人同時送出好幾篇時一個一個來；不然大家都數到「還沒超過」，就會一起寫進去。鎖是在讀完請求內容之後才拿：讀請求要等瀏覽器傳完，手機網路可能要好幾秒，不能拿著鎖等。讀之前會先不拿鎖粗查一次，已經超過的人不用把內容傳完。實測：上限 2 篇、同時送 8 篇，沒有鎖的時候 8 篇全部寫進去，有鎖之後只進去 2 篇。
+- 發文的數量直接數資料庫，不另外記帳，所以服務重啟也不會被重設。數之前先拿這個人的鎖（PostgreSQL 的 advisory lock），同一個人同時送出好幾篇時一個一個來；不然大家都數到「還沒超過」，就會一起寫進去。鎖是在讀完請求內容之後才拿：讀請求要等瀏覽器傳完，手機網路可能要好幾秒，不能拿著鎖等。讀之前會先不拿鎖粗查一次，已經超過的人不用把內容傳完。
 - 公告與上傳文檔的上限是給版主的。沒有這兩道限制時，一位版主幾分鐘就能用公告的附圖塞滿 Neon 免費的 0.5 GB，或用上傳塞滿存放文檔那個帳號的雲端硬碟（空間跟他的信箱共用）。上傳是先在 `document_uploads` 記一筆、佔好名額，再去存檔；存檔失敗就把那一筆拿掉。
 - 管理員不受請求頻率與寫入數量的限制：唯一的管理員如果被系統擋在外面，就沒有人能處理了。
 - 沒有登入的請求只有 `/auth/login` 碰得到資料庫，所以它另外有次數限制。服務放在代理伺服器後面，「同一個來源」看的是代理接在 `X-Forwarded-For` 最後面的位址；前面的部分是請求自己帶的，可以亂填，所以不採用。
@@ -179,7 +179,7 @@ Google 登入給的 ID Token 效期只有一小時左右。它的用途是證明
 - 那支指令碼的網址任何人都連得到，所以後端跟它之間用一個只有兩邊知道的密語確認身分，沒有密語的請求一律拒絕。它只會動設定裡那一個資料夾的檔案。
 - 瀏覽器不直接連 Apps Script：密語只放在後端，「是不是版主或管理員」、檔名與大小的檢查也都在後端做。
 - 上傳同名的檔案時，新的確定放進去之後，舊的才丟進垃圾桶。刪除也是丟進垃圾桶。Google Drive 的垃圾桶會留 30 天，刪錯了主人還救得回來。
-- 一個檔案最多 10 MB，只收 `validation.py` 的 `DOCUMENT_EXTENSIONS` 列的副檔名（常見的文件與圖片），擋掉住戶下載後可能被直接執行的檔案；Apps Script 也再擋一次。檔名保留中文，只拿掉路徑、擋掉隱藏檔與控制字元。不用 Werkzeug 的 `secure_filename`：它只留英數字，中文的檔名會整個被拿掉。
+- 一個檔案最多 10 MB，只收 `validation.py` 的 `DOCUMENT_EXTENSIONS` 列的副檔名（常見的文件與圖片），擋掉住戶下載後可能被直接執行的檔案；Apps Script 也再擋一次。檔名保留中文，只拿掉路徑、擋掉隱藏檔與控制字元。
 - 沒有設定這支指令碼時，文檔照樣讀得到，只是後台不能上傳，會改成請人直接到 Google Drive 的資料夾放檔案。
 - 設定不對的時候（密語對不上、資料夾代號不對、網址或部署方式不對），後台看到的錯誤訊息會寫出該檢查哪一項設定，不用去翻伺服器的 log。訊息裡只有設定的名稱，沒有設定的值。
 
@@ -187,7 +187,7 @@ Google 登入給的 ID Token 效期只有一小時左右。它的用途是證明
 
 存放文檔的帳號沒有寫死在任何地方。後端只認三個設定：資料夾的代號（`DRIVE_FOLDER_ID`）、指令碼的網址（`APPS_SCRIPT_URL`）與密語（`APPS_SCRIPT_SECRET`）。指令碼自己也只認它的兩個指令碼屬性。資料庫裡沒有記任何一個 Google Drive 的檔案代號。
 
-所以要改由另一個 Google 帳號存放文檔時，新的主人準備一個資料夾、部署一份同樣的指令碼，再把那三個設定換成新的就好，程式與資料庫都不用動。步驟在架設 SOP 的 Part B。
+所以要改由另一個 Google 帳號存放文檔時，新的主人準備一個資料夾、部署一份同樣的指令碼，再把那三個設定換成新的就好，程式與資料庫都不用動。
 
 ### 附圖存在哪裡
 
@@ -254,7 +254,7 @@ Google 登入給的 ID Token 效期只有一小時左右。它的用途是證明
 - 沒有資料庫遷移工具。服務啟動時會建立還不存在的表，並執行 `db/schema.py` 裡可以重複執行的 `MIGRATIONS`（補欄位、補限制）；改型別這類修改還是要另外寫 SQL 手動執行。
 - 請求頻率與登入次數記在記憶體，服務重啟或休眠之後歸零。
 - 文件清單每次都向 Google Drive 查，沒有快取。
-- 沒有通知（審核通過不會寄信）、沒有搜尋、沒有操作紀錄。
+- 沒有通知（審核通過不會寄信）、沒有搜尋。
 - 公告與文章的附圖只能在新增時選，之後不能更換；要換圖只能刪掉重新發。
 - 上傳的文檔一個最多 10 MB，而且整個檔案會先讀進後端的記憶體再轉交出去，不適合放很大的檔案。
 - 讀寫 Google Drive 的部分，自動測試用的是假的回應，不會真的連到 Google。Apps Script 是在 Google 那邊執行的，不在自動測試的範圍內。
@@ -288,7 +288,7 @@ python3.15 -m venv .venv
 tools/local_db.sh start
 ```
 
-第一次執行會在 `.localdb/` 建立一個本機的 PostgreSQL（port 5442），以及 `minyou_t_forum_dev`、`minyou_t_forum_test` 兩個資料庫（資料庫的名稱不能有連字號，所以用底線）。它不是系統服務，電腦重開機後要再執行一次；要停止就執行 `tools/local_db.sh stop`。
+第一次執行會在 `.localdb/` 建立一個本機的 PostgreSQL，以及開發用與測試用兩個資料庫，最後印出兩行連線字串：`DATABASE_URL` 與 `TEST_DATABASE_URL`。它不是系統服務，電腦重開機後要再執行一次；要停止就執行 `tools/local_db.sh stop`。
 
 ### 4. 設定環境變數
 
@@ -298,7 +298,7 @@ tools/local_db.sh start
 cp .env.example .env
 ```
 
-打開 `.env` 填兩個值，其他的用預設值就可以：
+打開 `.env` 填兩個值，其他的用預設值就可以（`DATABASE_URL` 的預設值就是上一步印出的那一行）：
 
 - `GOOGLE_CLIENT_ID`：Google 登入用的 OAuth 用戶端 ID。到 Google Cloud Console 建立，類型選「網頁應用程式」，把 `http://localhost:8180` 加進「已授權的 JavaScript 來源」。
 - `FIRST_ADMIN_EMAIL`：你自己的 Google 帳號。用它登入就是管理員。
@@ -314,7 +314,7 @@ cp .env.example .env
 ### 6. 跑測試
 
 ```bash
-TEST_DATABASE_URL=postgresql://postgres@localhost:5442/minyou_t_forum_test .venv/bin/python -m pytest
+TEST_DATABASE_URL=<第 3 步印出的 TEST_DATABASE_URL> .venv/bin/python -m pytest
 ```
 
 每個測試開始前都會清空測試資料庫，所以它的名稱一定要以 `_test` 結尾，測試會檢查這一點。測試不會連到 Google。
@@ -356,19 +356,6 @@ TEST_DATABASE_URL=postgresql://postgres@localhost:5442/minyou_t_forum_test .venv
    4. 把部署後的網址（結尾是 `/exec`）填進 Render 的 `APPS_SCRIPT_URL`，剛剛那串亂碼填進 `APPS_SCRIPT_SECRET`。
    5. 到後台的「文檔」上傳一個檔案試試看。失敗的話，畫面上的訊息會寫該檢查哪一項設定。
 
-   之後如果修改了指令碼的內容，要到「管理部署作業」把那個部署更新成新的版本，原本的網址才會執行新的內容。
-
-### 之後要換一個 Google 帳號放文檔
-
-程式與資料庫都不用改，只換設定：
-
-1. 還要用的舊檔案，先從「社區文檔」下載下來。
-2. 新的主人在自己的 Google Drive 建一個資料夾，分享給服務帳號的 email（檢視者）。
-3. 新的主人用自己的帳號照上面第 6 步部署一份 Apps Script：`FOLDER_ID` 填新資料夾的代號，`SECRET` 另外取一串新的。
-4. 到 Render 把 `DRIVE_FOLDER_ID`、`APPS_SCRIPT_URL`、`APPS_SCRIPT_SECRET` 換成新的三個值。儲存後服務會自動重新部署。
-5. 到後台把第 1 步下載的檔案重新上傳，再到「社區文檔」確認都列得出來。從後台上傳的檔案，主人就是新的帳號。
-6. 舊的主人到 Apps Script 的「管理部署作業」把舊的部署封存，舊的網址就失效了。
-
 ### 讓服務保持醒著
 
 免費方案的服務閒置一陣子就會休息，下一個請求要等它醒來。想讓它保持醒著，可以用外部的排程服務每 10 分鐘打一次 `/health`；這支不碰資料庫。
@@ -394,7 +381,7 @@ TEST_DATABASE_URL=postgresql://postgres@localhost:5442/minyou_t_forum_test .venv
 
 | 方法與路徑 | 誰可以用 | 做什麼 |
 |---|---|---|
-| `GET /health` | 任何人 | 服務是否活著，以及現在跑的是哪一版（git commit 的前七碼；本機是 `local`）。不碰資料庫。推了新版之後看這個值換了沒，就知道部署完成了沒有 |
+| `GET /health` | 任何人 | 服務是否活著，以及現在跑的是哪一版（git commit 的前七碼；本機是 `local`）。不碰資料庫 |
 | `POST /auth/login` | 任何人 | 用 Google 的 ID Token 換登入憑證 |
 | `POST /auth/logout` | 任何人 | 讓帶來的憑證失效 |
 | `GET /auth/status` | 已登入 | 目前的狀態與角色 |
@@ -523,13 +510,13 @@ The admin page has two more safeguards:
 
 - Nobody can change their own role or status. If the only administrator demoted or disabled themselves, nobody could undo it.
 - The account named by the `FIRST_ADMIN_EMAIL` setting becomes an approved administrator at sign-in only while the forum has no administrator at all. Once there is one, it is like any other account: if another administrator disables or demotes it, signing in again does not restore it. That is what makes it possible to lock the account out if it is ever stolen. The cost: if other administrators exist but none of them can get in (say another administrator demoted it and then walked away), the forum itself offers no way back, and the role has to be fixed directly in the database.
-- Moderators and administrators are always approved accounts. The backend checks this when an account is changed, and the database has a cross-column constraint too (`role = 'member' OR status = 'approved'`), so not even a direct database edit can produce "a disabled moderator". The constraint is added at start-up: first it applies only to rows written from then on, then the existing rows are checked separately; if existing rows don't satisfy it, only a log line is written, so the service still starts.
+- Moderators and administrators are always approved accounts. The backend checks this when an account is changed, and the database has a cross-column constraint too (`role = 'member' OR status = 'approved'`), so not even a direct database edit can produce "a disabled moderator". If existing rows don't satisfy the constraint, the service still starts and only writes a log line saying they need fixing by hand.
 
 ### Why Changing an Account Sends "What It Looked Like Before"
 
 Each row on the admin page is the data as of the moment it loaded. With two people on the admin page at once, saving from a stale page would write back over someone else's change, such as setting a just-disabled person back to approved.
 
-So `PUT /admin/users/<id>` carries `expected`: the name, unit number, role and status the page loaded. The backend locks that row first (`SELECT … FOR UPDATE`) and compares; if they differ it answers 409 `member_changed`, and the page reloads the list. Locking before checking also leaves no gap between "may this be changed" and the write: if a moderator saves at the very moment an administrator makes the same person an administrator, the moderator can't change them back. A request without `expected` comes from a page older than this check and also gets 409, asking for a reload.
+So `PUT /admin/users/<id>` carries `expected`: the name, unit number, role and status the page loaded. The backend locks that row first (`SELECT … FOR UPDATE`) and compares; if they differ it answers 409 `member_changed`, and the page reloads the list. Locking before checking also leaves no gap between "may this be changed" and the write: if a moderator saves at the very moment an administrator makes the same person an administrator, the moderator can't change them back.
 
 ### Admin Action Log
 
@@ -561,7 +548,7 @@ Every limit is counted per account (`auth_utils/guard.py`). Counted site-wide, o
 
 - Going over returns 429 and says how long to wait. Being limited only blocks the action for a while; it never disables the account. Disabling an account is done by a moderator or administrator on the admin page.
 - The request rate is kept in memory, not in the database: every request passes through this gate, and writing a row each time to save resources would cost more. A restart resets the counts, which only starts a fresh minute. The cost is that the service can run only one process.
-- Post counts come straight from the database with no separate bookkeeping, so a restart doesn't reset them. Before counting, the backend takes that person's lock (a PostgreSQL advisory lock), so several posts sent by one person at the same moment go one at a time; otherwise each would count "not over yet" and all would be written. The lock is taken only after the request body has been read: reading it means waiting for the browser to finish sending, which can take seconds on mobile data, and that wait must not happen while holding the lock. A quick check without the lock runs before reading, so someone already over the limit doesn't have to finish sending. Measured: with a limit of 2 and 8 sent at once, all 8 got in without the lock and only 2 with it.
+- Post counts come straight from the database with no separate bookkeeping, so a restart doesn't reset them. Before counting, the backend takes that person's lock (a PostgreSQL advisory lock), so several posts sent by one person at the same moment go one at a time; otherwise each would count "not over yet" and all would be written. The lock is taken only after the request body has been read: reading it means waiting for the browser to finish sending, which can take seconds on mobile data, and that wait must not happen while holding the lock. A quick check without the lock runs before reading, so someone already over the limit doesn't have to finish sending.
 - The announcement and upload limits are for moderators. Without them, one moderator could fill Neon's free 0.5 GB with announcement pictures within minutes, or fill the Google Drive of the account that holds the documents (whose storage is shared with that person's email). An upload first records a row in `document_uploads` to claim its place, then saves the file; if saving fails, the row is removed.
 - Administrators are exempt from the request-rate and write limits: if the only administrator were locked out by the system, nobody could deal with it.
 - Of the requests without a session, only `/auth/login` reaches the database, so it has its own limit. The service sits behind a proxy, so "one source" means the address the proxy appends at the end of `X-Forwarded-For`; the earlier entries come from the request itself and can be made up, so they are not used.
@@ -601,7 +588,7 @@ Browser ──(form upload, with the session token)──▶ Backend ──(JSON
 - Anyone can reach the script's URL, so the backend and the script recognise each other by a secret only the two of them know, and a request without it is refused. The script touches only the files in the one configured folder.
 - The browser never talks to the Apps Script directly: the secret lives only on the backend, and the checks — is this a moderator or administrator, is the file name and size acceptable — are all done there.
 - When a file with the same name is uploaded, the old one goes to the trash only after the new one is safely in place. Deleting also moves the file to the trash. Google Drive keeps the trash for 30 days, so the owner can still recover a mistaken delete.
-- One file may be at most 10 MB, and only the extensions listed in `DOCUMENT_EXTENSIONS` in `validation.py` (common documents and images) are accepted, which keeps out files a resident might run straight after downloading; the Apps Script checks again. File names keep their Chinese characters; only the path is dropped, and hidden files and control characters are refused. Werkzeug's `secure_filename` isn't used: it keeps ASCII letters and digits only, so a Chinese file name would be stripped away entirely.
+- One file may be at most 10 MB, and only the extensions listed in `DOCUMENT_EXTENSIONS` in `validation.py` (common documents and images) are accepted, which keeps out files a resident might run straight after downloading; the Apps Script checks again. File names keep their Chinese characters; only the path is dropped, and hidden files and control characters are refused.
 - Without the script configured, documents can still be read; the admin page just can't upload, and instead asks people to put files into the Google Drive folder directly.
 - When a setting is wrong (the secret doesn't match, the folder id is wrong, the URL or the deployment is wrong), the error message shown on the admin page says which setting to check, so nobody has to dig through the server log. The message names settings and never includes their values.
 
@@ -609,7 +596,7 @@ Browser ──(form upload, with the session token)──▶ Backend ──(JSON
 
 The account that holds the documents isn't hard-coded anywhere. The backend knows only three settings: the folder's id (`DRIVE_FOLDER_ID`), the script's URL (`APPS_SCRIPT_URL`) and the secret (`APPS_SCRIPT_SECRET`). The script itself knows only its two script properties. The database records no Google Drive file id at all.
 
-So to have a different Google account hold the documents, the new owner prepares a folder and deploys a copy of the same script, and those three settings are replaced with the new values; neither the code nor the database changes. The steps are in Part B of the Setup Guide.
+So to have a different Google account hold the documents, the new owner prepares a folder and deploys a copy of the same script, and those three settings are replaced with the new values; neither the code nor the database changes.
 
 ### Where Pictures Are Stored
 
@@ -676,7 +663,7 @@ If a required setting is missing, malformed, or wrapped in quotes, the service r
 - There is no database migration tool. On start-up the service creates the tables that don't exist yet and runs the repeatable `MIGRATIONS` in `db/schema.py` (added columns and constraints); changes such as altering a column type still mean writing and running SQL by hand.
 - The request rate and sign-in counts are kept in memory and reset when the service restarts or sleeps.
 - The document list is fetched from Google Drive every time, with no cache.
-- There are no notifications (no email when a registration is approved), no search, and no audit log.
+- There are no notifications (no email when a registration is approved), and no search.
 - The pictures of an announcement or post can only be chosen when it is created and can't be replaced afterwards; to change them, delete it and write it again.
 - An uploaded document may be at most 10 MB, and the whole file is read into the backend's memory before being passed on, so this isn't suited to very large files.
 - The code that reads and writes Google Drive is tested with fake responses; the automated tests never contact Google. The Apps Script runs on Google's side and is outside the automated tests.
@@ -710,7 +697,7 @@ python3.15 -m venv .venv
 tools/local_db.sh start
 ```
 
-The first run creates a local PostgreSQL in `.localdb/` (port 5442) with two databases, `minyou_t_forum_dev` and `minyou_t_forum_test` (database names can't contain hyphens, so they use underscores). It is not a system service, so run it again after a reboot; stop it with `tools/local_db.sh stop`.
+The first run creates a local PostgreSQL in `.localdb/` with a development database and a test database, and finally prints two connection strings: `DATABASE_URL` and `TEST_DATABASE_URL`. It is not a system service, so run it again after a reboot; stop it with `tools/local_db.sh stop`.
 
 ### 4. Set Environment Variables
 
@@ -720,7 +707,7 @@ The first run creates a local PostgreSQL in `.localdb/` (port 5442) with two dat
 cp .env.example .env
 ```
 
-Open `.env` and fill in two values; the defaults are fine for the rest:
+Open `.env` and fill in two values; the defaults are fine for the rest (the default `DATABASE_URL` is the line printed in the previous step):
 
 - `GOOGLE_CLIENT_ID`: the OAuth client ID used for Google sign-in. Create it in Google Cloud Console with the type "Web application", and add `http://localhost:8180` to "Authorized JavaScript origins".
 - `FIRST_ADMIN_EMAIL`: your own Google account. Signing in with it makes you the administrator.
@@ -736,7 +723,7 @@ The service runs at `http://localhost:5180`. Tables are created automatically on
 ### 6. Run the Tests
 
 ```bash
-TEST_DATABASE_URL=postgresql://postgres@localhost:5442/minyou_t_forum_test .venv/bin/python -m pytest
+TEST_DATABASE_URL=<the TEST_DATABASE_URL printed in step 3> .venv/bin/python -m pytest
 ```
 
 Every test starts by emptying the test database, so its name must end in `_test`; the tests check this. The tests never contact Google.
@@ -778,19 +765,6 @@ The database runs on Neon and the backend on Render. **Pick the same region for 
    4. Put the deployment's URL (it ends in `/exec`) into Render's `APPS_SCRIPT_URL` and the random string into `APPS_SCRIPT_SECRET`.
    5. Upload a file from "Documents" on the admin page to try it. If it fails, the message on screen says which setting to check.
 
-   If you edit the script later, open "Manage deployments" and update that deployment to a new version; only then does the same URL run the new code.
-
-### Moving the Documents to Another Google Account Later
-
-Neither the code nor the database changes, only settings:
-
-1. Download the old files that are still needed from "Community Documents".
-2. The new owner creates a folder in their own Google Drive and shares it with the service account's email (as a viewer).
-3. The new owner, signed in as themselves, deploys an Apps Script as in step 6 above: `FOLDER_ID` is the new folder's id, and `SECRET` is a fresh random string.
-4. In Render, replace `DRIVE_FOLDER_ID`, `APPS_SCRIPT_URL` and `APPS_SCRIPT_SECRET` with the three new values. Saving redeploys the service automatically.
-5. Upload the files from step 1 again on the admin page, then check that "Community Documents" lists them all. Files uploaded from the admin page belong to the new account.
-6. The old owner opens "Manage deployments" in Apps Script and archives the old deployment, which makes the old URL stop working.
-
 ### Keeping the Service Awake
 
 A free-tier service goes to sleep after being idle for a while, and the next request waits for it to wake. To keep it awake, have an external scheduler request `/health` every 10 minutes; that route doesn't touch the database.
@@ -816,7 +790,7 @@ Errors are always `{"error": "message for people", "code": "code"}`.
 
 | Method and path | Who may use it | What it does |
 |---|---|---|
-| `GET /health` | Anyone | Whether the service is alive, and which version is running (the first seven characters of the git commit; `local` on your own machine). Doesn't touch the database. After pushing a new version, watch this value change to know the deploy has finished |
+| `GET /health` | Anyone | Whether the service is alive, and which version is running (the first seven characters of the git commit; `local` on your own machine). Doesn't touch the database |
 | `POST /auth/login` | Anyone | Exchanges Google's ID Token for a session token |
 | `POST /auth/logout` | Anyone | Invalidates the token sent with the request |
 | `GET /auth/status` | Signed in | The current status and role |
