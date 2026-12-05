@@ -5,3 +5,8 @@ __pycache__/
 .localdb/
 local_documents/
 .DS_Store
+
+# Claude Code 的本機檔案，不進版控。
+CLAUDE.md
+CLAUDE.local.md
+.claude/
