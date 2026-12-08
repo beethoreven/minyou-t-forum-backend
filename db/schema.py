@@ -110,7 +110,7 @@ STATEMENTS = (
     )
     """,
     # 從後台上傳過的文檔：誰、多大、什麼時候。文檔本身在存放的地方（見 documents/），
-    # 這裡只用來算每個人在一段時間內傳了幾個、多少，限制上傳的量。
+    # 這裡只用來算每個人在一段時間內傳了幾個、多少，限制上傳的量。保留 180 天（見 db/uploads.py）。
     """
     CREATE TABLE IF NOT EXISTS document_uploads (
         id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

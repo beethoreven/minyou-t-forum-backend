@@ -327,3 +327,23 @@ def test_a_failed_upload_does_not_use_up_the_limit(add_member, config, monkeypat
     assert upload(moderator, "社區公約.pdf").status_code == 201  # 失敗的那一次不算數
     with psycopg.connect(config.database_url) as conn:
         assert conn.execute("SELECT count(*) FROM document_uploads").fetchone()[0] == 1
+
+
+def test_upload_records_older_than_180_days_are_removed(add_member, config):
+    moderator = add_member("moderator@example.com", role="moderator")
+    with psycopg.connect(config.database_url) as conn:
+        user_id = conn.execute(
+            "SELECT id FROM users WHERE email = 'moderator@example.com'"
+        ).fetchone()[0]
+        conn.execute(
+            """
+            INSERT INTO document_uploads (user_id, size_bytes, created_at)
+            VALUES (%(u)s, 1, now() - interval '181 days'), (%(u)s, 2, now() - interval '179 days')
+            """,
+            {"u": user_id},
+        )
+
+    assert upload(moderator, "社區公約.pdf").status_code == 201
+    with psycopg.connect(config.database_url) as conn:
+        sizes = [row[0] for row in conn.execute("SELECT size_bytes FROM document_uploads ORDER BY id")]
+    assert sizes[:1] == [2] and len(sizes) == 2  # 181 天前的被刪掉，179 天前的和這次的留著
