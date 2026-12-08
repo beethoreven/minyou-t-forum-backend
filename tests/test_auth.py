@@ -21,11 +21,6 @@ def member_update(role="member", status="approved", **extra) -> dict:
     return {"display_name": "住戶", "unit_no": "A-1", "role": role, "status": status} | extra
 
 
-def with_expected(config, user_id, update: dict) -> dict:
-    """在要改的內容裡附上這位成員現在的樣子（後台畫面載入時看到的）。"""
-    return update | {"expected": member_fields(config.database_url, user_id)}
-
-
 # ── 登入 ──────────────────────────────────────────────────
 
 
